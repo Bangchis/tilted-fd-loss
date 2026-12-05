@@ -1,0 +1,50 @@
+# FLUX pilot integration. Requires an installed dual-fd-loss[flux] checkout.
+seed: 42
+backend: dualfd
+model:
+  model_id: black-forest-labs/FLUX.2-klein-base-4B
+  height: 512
+  width: 512
+  num_steps: 1
+  weights_dtype: bf16
+  lora_rank: 96
+  lora_alpha: 192
+  lora_target_modules: [to_q, to_k, to_v, to_out.0, add_q_proj, add_k_proj, add_v_proj, to_add_out, to_qkv_mlp_proj]
+  gradient_checkpointing: true
+  text_encoder_device: same
+  max_sequence_length: 512
+  teacher_steps: 50
+  teacher_guidance_scale: 4.0
+encoders:
+  dino: {model_name: vit_large_patch14_dinov2.lvd142m, pretrained: true, input_size: 224}
+  siglip: {model_name: vit_base_patch16_siglip_224.webli, pretrained: true, input_size: 224}
+  inception: {model_name: inception_v3.tv_in1k, pretrained: true, input_size: 299}
+data:
+  prompts: data/prompts.txt
+  reference_samples: 10000
+  heldout_samples: 1000
+  batch_size: 1
+tilt:
+  n_random: 8
+  strength: 0.5
+loss:
+  mode: e4
+  stats_decay: 0.99
+  eps: 0.0001
+train:
+  device: cuda
+  cpu_threads: 4
+  steps: 1000
+  batch_size: 16
+  lr: 0.00001
+  warmup: 100
+  grad_clip: 1.0
+  bf16: true
+  model_ema: 0.99
+  log_every: 10
+  eval_every: 100
+  save_every: 100
+  out: runs/e4
+eval:
+  samples: 512
+  batch_size: 1
