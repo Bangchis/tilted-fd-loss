@@ -4,9 +4,11 @@ import numpy as np
 import pytest
 import torch
 
-from tfd import TiltedFDLoss, build_cache
-from tfd.ema import MomentEMA
-from tfd.stats import _TraceSqrt, covariance, frechet, tilted_moments
+from frechet_distance.tilted import TiltedFDLoss
+from frechet_distance.tilted_cache import build_cache
+from frechet_distance.queue import MomentEMA
+from frechet_distance.losses import _TraceSqrt
+from frechet_distance.tilted_stats import covariance, frechet, tilted_moments
 
 
 @pytest.fixture(autouse=True)
@@ -74,7 +76,7 @@ def test_frechet_known_diagonal_and_repeated_eigenvalues():
 def test_self_distance_and_gradcheck(mode):
     ref = features(16)
     cache = build_cache(ref, n_random=2)
-    criterion = TiltedFDLoss(cache, mode, stats_decay=0)
+    criterion = TiltedFDLoss(cache, mode, stats_decay=0, normalization="none")
     loss, _ = criterion(ref, update=False)
     assert abs(float(loss)) < 1e-9
     inputs = tuple((v[:5] + 0.1 * torch.randn_like(v[:5])).requires_grad_() for v in ref.values())

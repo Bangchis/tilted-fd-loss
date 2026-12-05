@@ -1,52 +1,46 @@
-# Phương pháp và các lựa chọn số học
+# Phương pháp
 
-Với feature f_e(x), fit **một lần trên teacher train**:
+Với raw feature f_e, fit center/std trên teacher train rồi đặt h_e=(f_e−center_e)/std_e. Chỉ h_e được dùng cho **tilt**; moment và FD được đo trên **raw f_e**, giữ không gian representation của FD-Loss gốc.
 
-```text
-h_e(x) = (f_e(x) - center_e) / max(std_e, 1e-6)
-λ_e = {0, +τ v1/||v1||, ..., +τ v4/||v4||, -τ v1/||v1||, ..., -τ v4/||v4||}
-```
-
-Không xoay không gian, không giảm chiều, không whitening PCA. Chuẩn hóa từng tọa độ là lựa chọn triển khai rõ ràng để τ dễ điều chỉnh. Giữ cùng chuẩn hóa và cùng λ cho teacher/student trong suốt run. Các encoder có hướng random riêng, seed cố định.
-
-Với source A, target B, direction k:
+Mỗi encoder có 4 random unit vectors v, λ=±τv, cộng λ=0; cố định seed và directions trong training. Với source A và target B:
 
 ```text
-s_i = λ_A,kᵀ h_A(x_i)
-w_i = exp(s_i) / Σ_j exp(s_j)
-μ   = Σ_i w_i h_B(x_i)
-M2  = Σ_i w_i h_B(x_i) h_B(x_i)ᵀ
-Σ   = M2 - μ μᵀ
+s_i = λᵀ h_A(x_i)
+w_i = softmax_i(s_i)
+μ_B = Σ_i w_i f_B(x_i)
+M2_B = Σ_i w_i f_B(x_i) f_B(x_i)ᵀ
+Σ_B = M2_B − μ_B μ_Bᵀ
 ```
 
-Dùng population covariance, không Bessel correction. Teacher và student tính trọng số riêng trên tập mẫu của mình. Teacher targets được tính từ feature thực; không suy tilted statistics từ giả định Gaussian của mean/covariance gốc.
+Teacher targets tính trực tiếp từ features, không suy ra từ một Gaussian global. Covariance cho weighted training dùng population moments, không Bessel correction. E3 chọn A=B, E4 chọn A≠B.
 
-Teacher covariance và student covariance đều thêm εI trước khi đo Gaussian FD:
+## Tái sử dụng FD-Loss
+
+TFD gọi `compute_frechet_distance_loss` ngay trong `frechet_distance/losses.py`. API upstream vẫn chạy với defaults cũ; TFD bật batched support, ridge εI trên hai covariance và custom first-order VJP của trace square root. Teacher covariance square root được precache.
 
 ```text
-FD = ||μ_s - μ_t||² + tr(C_s + C_t - 2 sqrt(sqrt(C_t) C_s sqrt(C_t)))
-C_s = Σ_s + εI; C_t = Σ_t + εI
-L = average_(A,B,k) [ FD_(A→B,k) / D_B ]
+FD = ||μ_s−μ_t||² + tr(C_s+C_t−2 sqrt(sqrt(C_t) C_s sqrt(C_t)))
+C_s=Σ_s+εI, C_t=Σ_t+εI
+normalized_FD = FD / (stop_gradient(FD) + norm_eps)
+L = Σ_target B mean_(source A, direction k) normalized_FD(A→B,k)
 ```
 
-E3 chọn A=B (3 cặp); E4 chọn A≠B (6 cặp). λ=0 được giữ cho mỗi cặp. Với chỉ hướng zero, E3/E4 quy về cùng global FD trung bình theo encoder vì E4 lặp mỗi target hai lần. Loss chia theo chiều D_B để encoder nhiều chiều không chiếm ưu thế chỉ vì kích thước.
+Normalization theo `main_fd.py` upstream. Việc trung bình các source/directions giữ tổng scale theo số target encoder: E4 không tự nhân đôi loss chỉ vì có nhiều cặp hơn E3. Giá trị normalized loss thường gần số encoder, nên raw FD được log riêng. `normalization="none"` dành cho kiểm tra toán/ablation.
 
-## Feature statistics EMA
+Với chỉ hướng zero, feature EMA và raw FD khớp nhánh EMA của upstream khi dùng cùng initialization, covariance convention và ridge. TFD không áp dụng N−1 của nhánh feature queue/raw all_feats cho weighted moments. Ridge là lựa chọn ổn định số riêng, cần giữ cố định khi đối chiếu E1.
 
-Mỗi batch ước lượng `Z=mean(exp(s))`, `U=Z*μ`, `V=Z*M2`. Cập nhật EMA của **Z, U, V**, sau đó lấy `μ=U/Z`, `M2=V/Z`. Code dùng log-sum-exp và trọng số trộn tương đương để tránh overflow; không tính `exp(s)` trực tiếp.
+## Weighted statistics EMA
 
-Điều này giữ đúng khối lượng tilt giữa các batch, khác EMA trực tiếp của các mean đã softmax-normalize. EMA `M2` rồi suy covariance còn giữ phần biến thiên do mean các batch khác nhau. Bước đầu khởi tạo bằng batch student đầu tiên, không dùng teacher để khởi tạo student EMA.
+Upstream lưu μ và M2. TFD mở rộng thành EMA của **Z, Zμ, ZM2**, với Z=mean(exp(s)). Code tính bằng log-sum-exp để tránh overflow và giữ partition mass giữa các batch. Chuẩn hóa lại sau khi trộn rồi mới suy covariance; không EMA trực tiếp covariance.
 
-Lịch sử EMA được detach; batch hiện tại giữ graph qua cả features, softmax và Z. Không có straight-through hoặc nhân bù gradient `1/(1-decay)`: đây là gradient thật của objective với history cố định. Decay lớn cũng làm giảm gradient của batch hiện tại; cần giữ lựa chọn này cố định khi ablate.
+History detach; current batch giữ gradient qua feature, softmax và Z. Không nhân bù gradient 1/(1−decay). Warm-start khởi tạo toàn bộ directions/pairs từ population student ban đầu, không dùng teacher moments để giả làm student.
 
-## Căn ma trận và gradient
+## Căn ma trận
 
-Teacher root tính trước bằng eigendecomposition. Với `A = sqrt(C_t) C_s sqrt(C_t)`, đạo hàm `tr(sqrt(A))` là `0.5 A^(-1/2)` khi A dương xác định. Custom first-order VJP dùng công thức này để không backprop qua eigenvector, vốn không ổn định khi eigenvalue trùng nhau; xem [PyTorch eigh](https://docs.pytorch.org/docs/stable/generated/torch.linalg.eigh.html).
+Với A dương xác định, gradient của tr(sqrt(A)) là 0.5 A^(-1/2). VJP này tránh backprop eigenvectors khi eigenvalues trùng nhau. Floor eigenvalue 1e-12; đạo hàm zero dưới floor. Không hỗ trợ đạo hàm bậc hai. Default float64 và covariance ridge 1e-4; FD không bị clamp về zero.
 
-Eigenvalue của A được floor tại 1e-12 khi tính trace; đạo hàm bằng zero dưới floor. Covariance ridge mặc định 1e-4 và float64 nhằm tránh chạm floor trong trường hợp thường gặp. Không hỗ trợ đạo hàm bậc hai. Không clamp FD về zero trong loss: giá trị âm rất nhỏ do làm tròn cần được quan sát thay vì che gradient.
+## Evaluation
 
-## Diễn giải kết quả
+Dùng model EMA LoRA 0.99 sau optimizer updates, tách biệt feature EMA. Feature eval là raw output của official representation wrappers; covariance dùng N−1 và `metrics.compute_fid` upstream. Reference là ảnh teacher giữ riêng. Báo từng encoder, không cộng raw FD khác đơn vị thành một metric chất lượng.
 
-Random tilt hữu hạn chỉ kiểm tra một số moment có trọng số; không đảm bảo khớp toàn bộ phân phối hoặc khôi phục mọi mode. ESS=`1/Σw²` phát hiện tilt quá tập trung; effective rank giúp quan sát collapse. Nhiều hướng/cặp dùng chung batch, không tạo thêm mẫu độc lập. E4 tăng số phép giải ma trận, nên cùng số step không đồng nghĩa cùng compute.
-
-Model EMA là EMA riêng trên LoRA trainable, cập nhật sau optimizer; toàn bộ eval dùng model EMA. Feature EMA chỉ phục vụ training statistics. Eval dùng batch mới, không tái sử dụng history để báo loss thấp giả tạo.
+ESS=1/Σw² và effective rank giúp phát hiện tilt quá tập trung hoặc collapse. Nhiều tilts dùng chung samples; chúng không phải nhiều batch độc lập và không đảm bảo khớp toàn bộ distribution.

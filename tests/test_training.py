@@ -3,11 +3,12 @@ from copy import deepcopy
 import pytest
 import torch
 
-from tfd import ModelEMA, build_cache
-from tfd.config import load_config
-from tfd.data import collect_features
-from tfd import trainer
-from tfd.trainer import train
+from utils.lora_ema import ModelEMA
+from frechet_distance.tilted_cache import build_cache
+from utils.tfd_config import load_config
+from utils.tfd_data import collect_features
+from utils import tfd_training as trainer
+from utils.tfd_training import train
 
 
 def test_model_ema_only_trainable_and_restores_after_error():
@@ -47,7 +48,8 @@ def test_resume_matches_uninterrupted_training(tmp_path, monkeypatch):
     monkeypatch.setattr(trainer, "build_backend", lambda config, device: _TestBackend(device))
     cfg = load_config("configs/e3.yaml")
     cfg["train"].update(steps=8, eval_every=4, save_every=4, out=str(tmp_path / "full"),
-                        device="cpu", bf16=False, cpu_threads=1)
+                        device="cpu", bf16=False, cpu_threads=1,
+                        warm_start_samples=32, warm_start_batch_size=8)
     cfg["data"].update(reference_samples=128, heldout_samples=64)
     cfg["eval"].update(samples=64, batch_size=32)
     cfg["tilt"]["n_random"] = 2

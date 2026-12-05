@@ -1,6 +1,6 @@
-# FLUX pilot integration. Requires an installed dual-fd-loss[flux] checkout.
+# Official FD-Loss codebase + one-step FLUX TFD extension.
 seed: 42
-backend: dualfd
+backend: flux2_klein
 model:
   model_id: black-forest-labs/FLUX.2-klein-base-4B
   height: 512
@@ -11,14 +11,13 @@ model:
   lora_alpha: 192
   lora_target_modules: [to_q, to_k, to_v, to_out.0, add_q_proj, add_k_proj, add_v_proj, to_add_out, to_qkv_mlp_proj]
   gradient_checkpointing: true
-  text_encoder_device: same
   max_sequence_length: 512
   teacher_steps: 50
   teacher_guidance_scale: 4.0
 encoders:
-  dino: {model_name: vit_large_patch14_dinov2.lvd142m, pretrained: true, input_size: 224}
-  siglip: {model_name: vit_base_patch16_siglip_224.webli, pretrained: true, input_size: 224}
-  inception: {model_name: inception_v3.tv_in1k, pretrained: true, input_size: 299}
+  dino: {name: vit_large_patch14_dinov2.lvd142m, target_size: 224, pool_type: cls}
+  siglip: {name: vit_base_patch16_siglip_224.webli, target_size: 224, pool_type: cls}
+  inception: {name: inception, target_size: 299, pool_type: cls}
 data:
   prompts: data/prompts.txt
   reference_samples: 10000
@@ -31,6 +30,8 @@ loss:
   mode: e3
   stats_decay: 0.99
   eps: 0.0001
+  normalization: fd
+  norm_eps: 0.01
 train:
   device: cuda
   cpu_threads: 4
@@ -38,6 +39,8 @@ train:
   batch_size: 16
   lr: 0.00001
   warmup: 100
+  warm_start_samples: 1024
+  warm_start_batch_size: 1
   grad_clip: 1.0
   bf16: true
   model_ema: 0.99

@@ -4,17 +4,19 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tilted-fd-loss"
-version = "0.1.0"
-description = "Minimal independent and cross-encoder tilted Frechet distillation"
+version = "0.2.0"
+description = "E3/E4 tilted distillation built on the official FD-Loss codebase"
 requires-python = ">=3.10"
-dependencies = ["torch>=2.2", "PyYAML>=6"]
+dependencies = ["torch>=2.2", "numpy>=1.26", "scipy>=1.11", "PyYAML>=6"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "numpy>=1.26"]
+flux = ["diffusers>=0.37", "transformers>=4.57", "peft>=0.17", "accelerate>=1.0", "timm>=1.0", "torchvision", "requests", "tqdm", "sentencepiece"]
 
 [tool.setuptools.packages.find]
-where = ["src"]
+where = ["."]
+include = ["frechet_distance*", "models*", "utils*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["."]
